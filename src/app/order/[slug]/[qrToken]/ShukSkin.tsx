@@ -9,12 +9,12 @@ function FoodImage({url, alt, hero = false}: {url: string; alt: string; hero?: b
   return <img src={url} alt={alt} loading={hero ? 'eager' : 'lazy'} decoding="async" onError={() => setFailed(true)} draggable={false} />;
 }
 
-export function ShukHero({menus,categories,onSelect,onBrowse}: {menus: MenuWithOptions[]; categories: CategoryWithMenus[]; onSelect: (menu: MenuWithOptions)=>void; onBrowse:()=>void}) {
+export function ShukHero({menus,categories,onSelect,onBrowse,banner}: {menus: MenuWithOptions[]; categories: CategoryWithMenus[]; onSelect: (menu: MenuWithOptions)=>void; onBrowse:()=>void; banner?: string}) {
   const all = categories.flatMap(c => c.menus);
   const featured = [...menus,...all].find(m => m.image_url && !m.is_soldout);
   return <section className="shuk-hero">
     <div className="shuk-hero-copy"><span className="shuk-eyebrow">SUPER CRISPY · JECHEON</span><h1>바삭한 한 입,<br/>기분 좋은 하루.</h1><p>치킨부터 버거까지<br/>편하게 주문하고 매장에서 수령하세요.</p><button type="button" onClick={onBrowse}>메뉴 둘러보기 <span aria-hidden="true">↘</span></button></div>
-    <div className="shuk-hero-visual">{featured ? <button type="button" className="shuk-feature" onClick={()=>onSelect(featured)}><FoodImage key={featured.id} url={featured.image_url || ''} alt={featured.name} hero /><span className="shuk-feature-tag">추천 메뉴</span><span className="shuk-feature-name">{featured.name}<b>{money(featured.price)}</b></span></button> : <div className="shuk-photo-fallback"><span>SC</span></div>}</div>
+    <div className="shuk-hero-visual">{banner ? <button type="button" className="shuk-feature" onClick={onBrowse}><FoodImage key={banner} url={banner} alt="테스트 배너" hero /></button> : featured ? <button type="button" className="shuk-feature" onClick={()=>onSelect(featured)}><FoodImage key={featured.id} url={featured.image_url || ''} alt={featured.name} hero /><span className="shuk-feature-tag">추천 메뉴</span><span className="shuk-feature-name">{featured.name}<b>{money(featured.price)}</b></span></button> : <div className="shuk-photo-fallback"><span>SC</span></div>}</div>
   </section>;
 }
 

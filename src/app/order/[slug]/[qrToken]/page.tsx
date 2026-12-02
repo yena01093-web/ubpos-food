@@ -85,9 +85,20 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
         const menuData = await menuRes.json();
         if (!menuRes.ok) throw new Error(menuData.message);
         setStore(menuData.data.store);
-        setCategories(menuData.data.categories);
-        setBanners(menuData.data.banners ?? []);
-        setActivecat(menuData.data.categories[0]?.id ?? '');
+        let displayCategories = menuData.data.categories;
+        let displayBanners = menuData.data.banners ?? [];
+        if (isShuk && new URLSearchParams(window.location.search).get('skinPreview') === '1') {
+          try {
+            const draft = JSON.parse(localStorage.getItem('shuk-v2-menu-draft-v1') || 'null');
+            if (draft?.version === 1 && Array.isArray(draft.categories)) {
+              displayCategories = draft.categories;
+              displayBanners = draft.banner ? [{ id: 'draft-banner', image_url: draft.banner, sort_order: 0 }] : [];
+            }
+          } catch { /* Invalid local draft: retain original catalog. */ }
+        }
+        setCategories(displayCategories);
+        setBanners(displayBanners);
+        setActivecat(displayCategories[0]?.id ?? '');
         if (!isTakeout) {
           const tableRes  = await fetch(`/api/store/${slug}/table/${qrToken}`);
           const tableData = await tableRes.json();
@@ -214,7 +225,7 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
       )}
       {isShuk && <>
         {skinPreview && <div className="shuk-preview-note">디자인 테스트 · 실제 주문 및 결제 진행 안 함</div>}
-        <ShukHero menus={promoMenus} categories={categories} onSelect={menu => !menu.is_soldout && setSelectedMenu(menu)} onBrowse={() => categories[0] && scrollTocat(categories[0].id)} />
+        <ShukHero banner={skinPreview ? banners.find(b => b.id === 'draft-banner')?.image_url : undefined} menus={promoMenus} categories={categories} onSelect={menu => !menu.is_soldout && setSelectedMenu(menu)} onBrowse={() => categories[0] && scrollTocat(categories[0].id)} />
         <div className="shuk-service"><span><b>01</b> 메뉴 선택</span><span><b>02</b> 간편 결제</span><span><b>03</b> 매장 수령</span></div>
         {store?.notice && <div className="shuk-notice">{store.notice}</div>}
       </>}
