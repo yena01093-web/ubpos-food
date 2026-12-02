@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { createHash, X509Certificate } from 'crypto';
 
 // Isolated synthetic project; never fall back to production credentials.
 let pool: Pool | undefined;
@@ -34,7 +35,24 @@ export async function getShukTestDb() {
         (primary.hostname === test.hostname && primary.pathname === test.pathname && !tenant(primary)))) {
       return blocked('possible_primary_overlap');
     }
-    if (!pool) pool = new Pool({connectionString:url, max:3, connectionTimeoutMillis:5000, idleTimeoutMillis:10000});
+    if (!pool) {
+      // Download the public Supabase CA over HTTPS. Pin the reviewed certificate
+      // file hash; reject any mismatch or download failure. Keep hostname and
+      // certificate verification enabled. URL sslmode would override pg's ssl object.
+      const caResponse = await fetch('https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt', {
+        redirect: 'error', signal: AbortSignal.timeout(5000), cache: 'no-store'
+      });
+      if (!caResponse.ok) return blocked('ca_download_failed');
+      const caBytes = Buffer.from(await caResponse.arrayBuffer());
+      if (caBytes.length > 16384 ||
+          createHash('sha256').update(caBytes).digest('hex') !== '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7') {
+        return blocked('ca_fingerprint_mismatch');
+      }
+      const certificate = new X509Certificate(caBytes);
+      if (!certificate.ca || Date.parse(certificate.validTo) <= Date.now()) return blocked('ca_invalid');
+      for (const key of ['sslmode','sslrootcert','sslcert','sslkey','ssl']) test.searchParams.delete(key);
+      pool = new Pool({connectionString:test.toString(),ssl:{ca:certificate.toString(),rejectUnauthorized:true},max:3,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});
+    }
     const marker = await pool.query("SELECT purpose FROM public.shuk_test_environment WHERE purpose = $1", ['shuk-v2-synthetic-only']);
     if (marker.rowCount !== 1) return blocked('missing_fixture_marker');
     return {pool,cutover:new Date(start).toISOString()};
