@@ -158,7 +158,13 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
     } catch (e: unknown) { setError(e instanceof Error ? e.message : '결제 중 오류가 발생했습니다'); setPayLoading(false); }
   };
 
-  if (loading) return <LoadingScreen />;
+  if (loading) return isShuk ? (
+    <div role="status" aria-live="polite" style={{ minHeight: '100dvh', background: '#F7F2E8', color: '#241C18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24, textAlign: 'center', fontFamily: "'Pretendard', 'Apple SD Gothic Neo', sans-serif" }}>
+      <div aria-hidden="true" style={{ width: 64, height: 64, display: 'grid', placeItems: 'center', borderRadius: 16, background: '#A92A1D', color: '#FFDC91', fontSize: 28, fontWeight: 900, fontStyle: 'italic', letterSpacing: -2 }}>SC</div>
+      <div style={{ fontSize: 24, fontWeight: 900, letterSpacing: -0.6 }}>SUPER CRISPY</div>
+      <div style={{ fontSize: 14, color: '#655B50' }}>메뉴를 불러오는 중입니다.</div>
+    </div>
+  ) : <LoadingScreen />;
   if (error && !store) return <ErrorScreen message={error} />;
 
   const isHotel = slug === 'seoul-hotel';
