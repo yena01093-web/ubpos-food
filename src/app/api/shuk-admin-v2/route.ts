@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Pool, PoolClient } from 'pg';
+import { createHash, randomBytes } from 'crypto';
 import { requireAuth, requireStoreAccess } from '@/lib/auth';
 
 // Deliberately isolated from existing payment and order routes.
@@ -19,7 +20,7 @@ function config() {
   return { pool, cutover: new Date(cutover).toISOString() };
 }
 
-type Row = { id: string; order_number: string; type: string; status: string; payment_status: string; total_price: number; created_at: string; request_note: string|null; paid_at: string|null; accepted_at: string|null; due_at: string|null; workflow_stage: string|null };
+type Row = { id: string; order_number: string; type: string; status: string; payment_status: string; total_price: number; created_at: string; request_note: string|null; paid_at: string|null; accepted_at: string|null; due_at: string|null; workflow_stage: string|null; notification_state: string|null; notification_event: string|null };
 function stage(o: Row, cutover: string) {
   if (['completed','cancelled'].includes(o.status)) return 'history';
   if (o.payment_status === 'unpaid') return 'unpaid';
@@ -34,7 +35,9 @@ function stage(o: Row, cutover: string) {
 // Payment status is read, never written. Use successful approval log time, not cart creation time.
 const select = `SELECT o.id::text, o.order_number, o.type, o.status, o.payment_status, o.total_price, o.created_at, o.request_note,
   (SELECT MAX((to_jsonb(p)->>'created_at')::timestamptz) FROM payment_logs p WHERE p.order_id=o.id AND p.action='approve' AND p.is_success=true) AS paid_at,
-  w.accepted_at,w.due_at,w.stage AS workflow_stage
+  w.accepted_at,w.due_at,w.stage AS workflow_stage,
+  (SELECT n.state FROM shuk_admin_v2_notifications n WHERE n.order_id=o.id ORDER BY n.created_at DESC LIMIT 1) AS notification_state,
+  (SELECT n.event FROM shuk_admin_v2_notifications n WHERE n.order_id=o.id ORDER BY n.created_at DESC LIMIT 1) AS notification_event
   FROM orders o LEFT JOIN shuk_admin_v2_workflow w ON w.order_id=o.id`;
 async function storeId(db: Pool | PoolClient) {
   const q=await db.query<{id:string}>('SELECT id::text FROM stores WHERE slug=$1',[SLUG]);
@@ -59,13 +62,22 @@ export async function POST(req: NextRequest) {
   let client:PoolClient|undefined;
   try {
     const {orderId,action,minutes}=await req.json();
-    if(typeof orderId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)||!['accept','ready','complete'].includes(action)||(action==='accept'&&!MINUTES.includes(minutes)))return fail('잘못된 요청입니다.',400);
+    if(typeof orderId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)||!['accept','ready','complete','customer_link'].includes(action)||(action==='accept'&&!MINUTES.includes(minutes)))return fail('잘못된 요청입니다.',400);
     const id=await storeId(c.pool);if(!id||!requireStoreAccess(auth!,id))return fail('가맹점 권한이 없습니다.',403);
     client=await c.pool.connect();await client.query('BEGIN');
     const locked=await client.query('SELECT id FROM orders WHERE id=$1 AND store_id=$2 FOR UPDATE',[orderId,id]);
     if(!locked.rowCount){await client.query('ROLLBACK');return fail('주문을 찾을 수 없습니다.',404);}
     const r=await client.query<Row>(`${select} WHERE o.id=$1 AND o.store_id=$2`,[orderId,id]);
     const o=r.rows[0];const current=stage(o,c.cutover);
+    if(action==='customer_link'){
+      if(o.payment_status!=='paid'||!['new','cooking','ready'].includes(current)){await client.query('ROLLBACK');return fail('활성 결제 승인 주문만 고객 테스트 링크를 발급합니다.',409);}
+      const token=randomBytes(32).toString('hex');
+      const hash=createHash('sha256').update(token).digest('hex');
+      await client.query(`INSERT INTO shuk_admin_v2_customer(order_id,token_hash) VALUES($1,$2)
+        ON CONFLICT(order_id) DO UPDATE SET token_hash=EXCLUDED.token_hash`,[orderId,hash]);
+      await client.query('COMMIT');
+      return reply({ok:true,data:{token}});
+    }
     if(o.payment_status!=='paid'||({accept:'new',ready:'cooking',complete:'ready'} as Record<string,string>)[action]!==current){await client.query('ROLLBACK');return fail('결제 또는 주문 상태가 바뀌었습니다. 새로고침 후 확인하세요.',409);}
     const next=action==='accept'?'cooking':action==='ready'?'ready':'completed';
     if(action==='accept'){
@@ -76,6 +88,11 @@ export async function POST(req: NextRequest) {
     const updated=await client.query('UPDATE orders SET status=$2 WHERE id=$1 AND store_id=$3 AND payment_status=\'paid\' AND status=$4',[orderId,next,id,o.status]);
     if(updated.rowCount!==1)throw Error('Concurrent order change');
     await client.query('INSERT INTO shuk_admin_v2_events(order_id,action,actor_id) VALUES($1,$2,$3)',[orderId,action,auth!.userId]);
+    if(action==='accept'||action==='ready'){
+      const recipient=(await client.query('SELECT phone_registered FROM shuk_admin_v2_customer WHERE order_id=$1',[orderId])).rows[0];
+      const message=action==='accept' ? '주문이 접수되었습니다. 예상 수령시간을 확인해 주세요.' : '포장이 완료되었습니다. 주문번호를 보여주고 수령해 주세요.';
+      await client.query(`INSERT INTO shuk_admin_v2_notifications(order_id,event,state,message) VALUES($1,$2,$3,$4) ON CONFLICT(order_id,event) DO NOTHING`,[orderId,action,recipient?.phone_registered?'simulated':'no_recipient',message]);
+    }
     const fresh=(await client.query<Row>(`${select} WHERE o.id=$1 AND o.store_id=$2`,[orderId,id])).rows[0];
     await client.query('COMMIT');
     return reply({ok:true,data:{order:{...fresh,stage:stage(fresh,c.cutover)}}});
