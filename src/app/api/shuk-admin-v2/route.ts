@@ -2,23 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Pool, PoolClient } from 'pg';
 import { createHash, randomBytes } from 'crypto';
 import { requireAuth, requireStoreAccess } from '@/lib/auth';
+import { getShukTestDb } from '@/lib/shukTestDb';
 
 // Deliberately isolated from existing payment and order routes.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const SLUG = 'supercrispy-jc';
 const MINUTES = [10, 15, 20, 30, 40, 60];
-let pool: Pool | undefined;
 const reply = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const fail = (message: string, status: number) => reply({ ok: false, message }, status);
-function config() {
-  const url = process.env.SHUK_ADMIN_V2_TEST_DB_URL;
-  const cutover = process.env.SHUK_ADMIN_V2_TEST_START;
-  if (process.env.VERCEL_ENV === 'production' || process.env.SHUK_ADMIN_V2_TEST_ENABLED !== 'true' || !url || !cutover || !Number.isFinite(Date.parse(cutover))) return null;
-  // Never falls back to DATABASE_URL. Use an isolated database, NOT the live DB.
-  if (!pool) pool = new Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 5000 });
-  return { pool, cutover: new Date(cutover).toISOString() };
-}
+async function config() { return getShukTestDb(); }
 
 type Row = { id: string; order_number: string; type: string; status: string; payment_status: string; total_price: number; created_at: string; request_note: string|null; paid_at: string|null; accepted_at: string|null; due_at: string|null; workflow_stage: string|null; notification_state: string|null; notification_event: string|null };
 function stage(o: Row, cutover: string) {
@@ -44,7 +37,7 @@ async function storeId(db: Pool | PoolClient) {
   return q.rows[0]?.id;
 }
 export async function GET(req: NextRequest) {
-  const c=config(); if(!c)return fail('격리 테스트 환경에서만 사용할 수 있습니다.',503);
+  const c=await config(); if(!c)return fail('격리 테스트 환경에서만 사용할 수 있습니다.',503);
   const {auth,error}=requireAuth(req); if(error)return error;
   try {
     const id=await storeId(c.pool); if(!id||!requireStoreAccess(auth!,id))return fail('가맹점 권한이 없습니다.',403);
@@ -57,7 +50,7 @@ export async function GET(req: NextRequest) {
   } catch { return fail('테스트 DB 조회 실패: 스키마와 설정을 확인하세요.',500); }
 }
 export async function POST(req: NextRequest) {
-  const c=config();if(!c)return fail('격리 테스트 환경에서만 사용할 수 있습니다.',503);
+  const c=await config();if(!c)return fail('격리 테스트 환경에서만 사용할 수 있습니다.',503);
   const {auth,error}=requireAuth(req);if(error)return error;
   let client:PoolClient|undefined;
   try {
