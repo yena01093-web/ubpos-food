@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCart } from '@/components/useCart';
 import type { CategoryWithMenus, MenuWithOptions } from '@/types';
+import { ShukHero, ShukMenuCard, ShukSkin } from './ShukSkin';
 
 const fmt = (n: number) => n.toLocaleString('ko-KR') + '원';
 const PROMO_SEARCHES: Record<string, string[]> = {
@@ -26,6 +27,11 @@ function injectShimmer() {
 export default function OrderPage({ params }: { params: { slug: string; qrToken: string } }) {
   const { slug, qrToken } = params;
   const isTakeout = !qrToken;
+  const isShuk = slug === 'supercrispy-jc' && isTakeout;
+  const [skinPreview, setSkinPreview] = useState(false);
+  useEffect(() => {
+    setSkinPreview(isShuk && new URLSearchParams(window.location.search).get('skinPreview') === '1');
+  }, [isShuk]);
   const cart = useCart();
 
   const [store,      setStore]      = useState<{ id: string; name: string; notice: string | null; is_open: boolean } | null>(null);
@@ -102,6 +108,11 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
   };
 
   const submitOrder = async () => {
+    // The design-review URL must never create a real order.
+    if (isShuk && new URLSearchParams(window.location.search).get('skinPreview') === '1') {
+      setError('디자인 확인용 화면입니다. 실제 주문·결제는 진행하지 않습니다.');
+      return;
+    }
     if (!isTakeout && !table) return;
     setPayLoading(true); setError('');
     try {
@@ -159,6 +170,9 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
     '--clr-bg-a': 'rgba(200,164,90,0.12)',
     '--clr-fl':   '#C8A45A',
     '--clr-fl-txt':'#0F1E35',
+  } as React.CSSProperties : isShuk ? {
+    '--clr': '#A92A1D', '--clr-hd': '#241C18', '--clr-nt': '#FFF0D4',
+    '--clr-on': '#fff', '--clr-bg-a': '#FFF1DB', '--clr-fl': '#A92A1D', '--clr-fl-txt': '#fff',
   } as React.CSSProperties : {
     '--clr':      '#E8560A',
     '--clr-hd':   '#E8560A',
@@ -172,8 +186,11 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
   if (isHotel && !isTakeout && table && !welcomed) return <HotelWelcome room={table.table_number} onStart={() => setWelcomed(true)} />;
 
   return (
-    <div style={{ ...styles.root, ...themeVars, ...(isHotel ? { background: '#0F1E35' } : {}) }}>
-      {isHotel ? (
+    <div className={isShuk ? 'shuk-skin' : undefined} style={{ ...styles.root, ...themeVars, ...(isHotel ? { background: '#0F1E35' } : isShuk ? { background: '#F7F2E8' } : {}) }}>
+      {isShuk && <ShukSkin />}
+      {isShuk ? (
+        <header className="shuk-header"><div className="shuk-brand"><span className="shuk-brand-mark" aria-hidden="true">SC</span><div><strong>SUPER CRISPY</strong><span>슈퍼크리스피 제천점</span></div></div><span className="shuk-pickup">포장 주문</span></header>
+      ) : isHotel ? (
         <header style={{ background: '#0F1E35', color: '#C8A45A', textAlign: 'center', padding: 'calc(env(safe-area-inset-top) + 16px) 16px 8px' }}>
           <div style={{ fontSize: 26, fontWeight: 300, letterSpacing: 4, lineHeight: 1 }}>JC</div>
           <div style={{ fontSize: 11, letterSpacing: 3, opacity: 0.85, marginTop: 2 }}>JC HOTEL</div>
@@ -189,17 +206,25 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
         {store?.notice && <div style={styles.notice}>📢 {store.notice}</div>}
       </header>
       )}
-      {!isHotel && (banners.length > 0 || promoMenus.length > 0) && <div style={{ padding: '4px 16px 12px', background: '#fff' }}><div style={{ borderRadius: 18, overflow: 'hidden' }}><PromoBanner menus={promoMenus} banners={banners} onSelect={menu => !menu.is_soldout && setSelectedMenu(menu)} /></div></div>}
-      <nav style={isHotel ? { ...styles.catNav, background: '#0F1E35', borderBottom: '1px solid rgba(200,164,90,0.25)', top: 0 } : styles.catNav}>
+      {isShuk && <>
+        {skinPreview && <div className="shuk-preview-note">디자인 테스트 · 실제 주문 및 결제 진행 안 함</div>}
+        <ShukHero menus={promoMenus} categories={categories} onSelect={menu => !menu.is_soldout && setSelectedMenu(menu)} onBrowse={() => categories[0] && scrollTocat(categories[0].id)} />
+        <div className="shuk-service"><span><b>01</b> 메뉴 선택</span><span><b>02</b> 간편 결제</span><span><b>03</b> 매장 수령</span></div>
+        {store?.notice && <div className="shuk-notice">{store.notice}</div>}
+      </>}
+      {!isShuk && !isHotel && (banners.length > 0 || promoMenus.length > 0) && <div style={{ padding: '4px 16px 12px', background: '#fff' }}><div style={{ borderRadius: 18, overflow: 'hidden' }}><PromoBanner menus={promoMenus} banners={banners} onSelect={menu => !menu.is_soldout && setSelectedMenu(menu)} /></div></div>}
+      <nav className={isShuk ? 'shuk-nav' : undefined} style={isHotel ? { ...styles.catNav, background: '#0F1E35', borderBottom: '1px solid rgba(200,164,90,0.25)', top: 0 } : styles.catNav}>
         {categories.map(cat => (
           <button key={cat.id} onClick={() => scrollTocat(cat.id)} style={isHotel ? { ...styles.catTab, background: 'transparent', borderRadius: 0, padding: '10px 14px', color: activecat === cat.id ? '#C8A45A' : 'rgba(255,255,255,0.7)', fontWeight: activecat === cat.id ? 700 : 500, borderBottom: activecat === cat.id ? '2px solid #C8A45A' : '2px solid transparent' } : { ...styles.catTab, background: 'transparent', borderRadius: 0, padding: '12px 14px', fontSize: 15, color: activecat === cat.id ? '#111827' : '#9ca3af', fontWeight: activecat === cat.id ? 800 : 500, borderBottom: activecat === cat.id ? '3px solid var(--clr)' : '3px solid transparent' }}>{cat.name}</button>
         ))}
       </nav>
-      <main style={isHotel ? { ...styles.main, background: '#0F1E35' } : styles.main}>
+      <main className={isShuk ? 'shuk-main' : undefined} style={isHotel ? { ...styles.main, background: '#0F1E35' } : styles.main}>
         {categories.map(cat => (
-          <div key={cat.id} ref={el => { catRefs.current[cat.id] = el; }} style={isHotel ? { ...styles.catSection, background: 'transparent', borderTop: 'none' } : styles.catSection}>
+          <div key={cat.id} ref={el => { catRefs.current[cat.id] = el; }} className={isShuk ? 'shuk-section' : undefined} style={isHotel ? { ...styles.catSection, background: 'transparent', borderTop: 'none' } : styles.catSection}>
             {!isHotel && <h2 style={styles.catTitle}>{cat.name} <span style={styles.catCount}>{cat.menus.length}</span></h2>}
-            {isHotel ? (
+            {isShuk ? (
+              <div className="shuk-grid">{cat.menus.map(menu => <ShukMenuCard key={menu.id} menu={menu} onSelect={() => !menu.is_soldout && setSelectedMenu(menu)} />)}</div>
+            ) : isHotel ? (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, padding: '16px 16px 4px' }}>
                 {cat.menus.map(menu => <HotelMenuCard key={menu.id} menu={menu} onSelect={() => !menu.is_soldout && setSelectedMenu(menu)} />)}
               </div>
@@ -213,10 +238,10 @@ export default function OrderPage({ params }: { params: { slug: string; qrToken:
         {!isHotel && <StoreFooter slug={slug} />}
         <div style={{ height: 'calc(env(safe-area-inset-bottom) + 100px)' }} />
       </main>
-      {cart.totalCount > 0 && !showCart && <button style={styles.cartFloat} onClick={() => setShowCart(true)}><span style={{ background: 'rgba(255,255,255,0.25)', borderRadius: '50%', width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>{cart.totalCount}</span><span>장바구니 보기</span><span>{fmt(cart.totalPrice)}</span></button>}
+      {cart.totalCount > 0 && !showCart && <button className={isShuk ? 'shuk-cart' : undefined} style={styles.cartFloat} onClick={() => setShowCart(true)}><span style={{ background: 'rgba(255,255,255,0.25)', borderRadius: '50%', width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>{cart.totalCount}</span><span>장바구니 보기</span><span>{fmt(cart.totalPrice)}</span></button>}
       {selectedMenu && <OptionModal menu={selectedMenu} onClose={() => setSelectedMenu(null)} onAdd={(item) => { cart.addItem(item); setSelectedMenu(null); }} />}
       {showCart && <CartModal cart={cart} requestNote={requestNote} onNoteChange={setRequestNote} onClose={() => setShowCart(false)} onOrder={() => { setShowCart(false); setOrderStep('confirm'); }} />}
-      {orderStep === 'confirm' && <ConfirmModal cart={cart} requestNote={requestNote} loading={payLoading} error={error} onClose={() => setOrderStep('menu')} onSubmit={submitOrder} />}
+      {orderStep === 'confirm' && <ConfirmModal cart={cart} requestNote={requestNote} loading={payLoading} error={error} onClose={() => setOrderStep('menu')} onSubmit={submitOrder} previewOnly={skinPreview} />}
       {orderStep === 'payment' && <PaymentModal amount={cart.totalPrice} loading={payLoading} error={error} onPay={processPayment} onBack={() => setOrderStep('confirm')} />}
       {orderStep === 'done' && <DoneModal orderId={orderId} onClose={() => setOrderStep('menu')} />}
     </div>
@@ -420,7 +445,7 @@ function CartModal({ cart, requestNote, onNoteChange, onClose, onOrder }: { cart
   );
 }
 
-function ConfirmModal({ cart, requestNote, loading, error, onClose, onSubmit }: { cart: ReturnType<typeof useCart>; requestNote: string; loading: boolean; error: string; onClose: () => void; onSubmit: () => void; }) {
+function ConfirmModal({ cart, requestNote, loading, error, onClose, onSubmit, previewOnly = false }: { cart: ReturnType<typeof useCart>; requestNote: string; loading: boolean; error: string; onClose: () => void; onSubmit: () => void; previewOnly?: boolean }) {
   return (
     <div style={styles.overlay}>
       <div style={styles.modal}>
@@ -430,7 +455,7 @@ function ConfirmModal({ cart, requestNote, loading, error, onClose, onSubmit }: 
           {requestNote && <div style={styles.noteDisplay}>📝 {requestNote}</div>}
           {error && <div style={styles.errorMsg}>{error}</div>}
         </div>
-        <div style={styles.modalFooter}><div style={styles.totalRow}><span>결제금액</span><span style={styles.totalPrice}>{fmt(cart.totalPrice)}</span></div><button style={styles.addBtn} onClick={onSubmit} disabled={loading}>{loading ? '처리 중...' : '결제하기'}</button></div>
+        <div style={styles.modalFooter}><div style={styles.totalRow}><span>결제금액</span><span style={styles.totalPrice}>{fmt(cart.totalPrice)}</span></div><button style={{ ...styles.addBtn, ...(previewOnly ? styles.addBtnDisabled : {}) }} onClick={onSubmit} disabled={loading || previewOnly}>{previewOnly ? '디자인 확인용 · 실제 주문 차단' : loading ? '처리 중...' : '결제하기'}</button></div>
       </div>
     </div>
   );
